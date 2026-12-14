@@ -55,6 +55,80 @@ On purpose, **no web DB account can create an active Super Admin**. `sr_auth` ma
 users at all. The script therefore connects as **MariaDB root through the unix socket**, which is only
 possible for the OS root user, hence `sudo`. There are no default or hardcoded passwords.
 
+## Run on Windows (10/11, native, no WSL)
+
+Everything runs in **PowerShell**, e.g. VS Code's terminal (*Terminal → New Terminal*; PowerShell is the default).
+The Linux setup above is unchanged; these are the Windows equivalents.
+
+**1. Install PHP and MariaDB**
+```powershell
+winget install -e --id PHP.PHP.8.4
+winget install -e --id MariaDB.Server --interactive
+```
+`--interactive` shows the MariaDB installer instead of a silent install, so you can **set the root password**.
+Use a strong one and remember it: `setup.ps1` and `create_superadmin.ps1` ask for it.
+Keep *Enable networking* (TCP port 3306) and *Install as service* on.
+Leave *Enable access from remote machines for 'root'* **unchecked**.
+Then close and reopen VS Code / the terminal so the new PATH is picked up.
+
+**2. Get the project and open it in VS Code**
+```powershell
+git clone https://github.com/GHOSTT0X/securereport-incident-portal.git   # private repo: sign in when asked
+cd securereport-incident-portal
+code .
+```
+
+**3. Set up PHP, the database and the config**
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1          # add -Reset to wipe DB + uploads
+```
+`-ExecutionPolicy Bypass` applies only to that one command: Windows blocks unsigned scripts by default,
+and this doesn't change any system setting. `scripts\setup.ps1`:
+* finds `php.exe` and `mariadb.exe`. It looks on PATH, and for MariaDB also in `C:\Program Files\MariaDB <version>\bin`,
+  which the installer doesn't add to PATH.
+* creates `php.ini` from `php.ini-development` if it's missing (an existing one is backed up first). It sets `extension_dir`,
+  enables `pdo_mysql`, `sodium`, `fileinfo`, `mbstring` and `openssl`, and sets the upload limits (5 MB per file, 16 MB per request).
+* asks for the MariaDB root password (hidden), then runs `sql\schema.sql` and `sql\roles.sql` as root over TCP
+  (127.0.0.1:3306). The DB accounts are created as `'sr_…'@'127.0.0.1'`.
+* generates the 4 DB passwords and, on the first run only, the encryption key, and writes
+  `config\config.local.php` (`socket` empty, `host` 127.0.0.1). Its NTFS permissions are limited to your user with `icacls`.
+
+**4. Create the first Super Admin**
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\create_superadmin.ps1
+```
+It asks for the username, the password (twice) and the MariaDB root password. The passwords are typed hidden
+and passed to PHP on STDIN, never on the command line.
+
+**5. Start the server** and open http://127.0.0.1:8000
+```powershell
+.\start.bat                      # or: powershell -ExecutionPolicy Bypass -File start.ps1
+```
+This runs the same `php -S` command and `-d` flags as `start.sh`. Stop it with Ctrl+C.
+
+**6. Share a link with VS Code's Ports panel** (needs VS Code signed in with GitHub or Microsoft)
+1. Open the **Ports** panel (next to *Terminal*, or *View → Open View… → Ports*).
+2. **Forward a Port** → enter `8000`.
+3. Right-click the port → **Port Visibility → Public**.
+4. Copy the forwarded address (`https://…-8000….devtunnels.ms`) and share it. Visitors see a dev-tunnels notice page first.
+
+Before you share it, know this:
+* **Public means anyone with the link** reaches your app. Use test data only, and use *Stop Forwarding Port* when the demo is over.
+* Through the tunnel **every visitor reaches PHP as 127.0.0.1**. The app deliberately trusts only `REMOTE_ADDR`, never
+  `X-Forwarded-For` (that header could be faked to get around the limits). So all visitors share one rate-limit quota:
+  10 logins in 10 minutes from anyone blocks logins for everyone until the window passes. The audit log also shows 127.0.0.1 for everyone.
+* The link is HTTPS, but `php -S` only sees plain HTTP behind the tunnel, so the cookie gets no `Secure` flag and no HSTS is sent.
+
+**What differs from Linux, and what is Linux-only**
+
+| | Linux | Windows |
+|---|---|---|
+| DB connection | unix socket, accounts `@'localhost'` | TCP 127.0.0.1:3306, accounts `@'127.0.0.1'` |
+| Root access for setup / Super Admin | `sudo` + unix_socket (no root password) | MariaDB root password, hidden prompt |
+| `config.local.php` protection | `chmod 600` | `icacls` (only your user) |
+| Start | `./start.sh` | `start.bat` / `start.ps1` |
+| `tests/run_tests.sh`, `sql/privilege_demo.sh`, `scripts/setup_https.sh` | yes | **no** (bash / Apache). The privilege demo can be typed by hand (docs/privilege-demo.md) with `mariadb.exe -h 127.0.0.1` and `@'127.0.0.1'` |
+
 ## Using the app
 | Who | Where |
 |---|---|
@@ -100,7 +174,8 @@ src/       app logic (outside web root): security, auth, db, audit, validation, 
 config/    config.sample.php (committed), config.local.php (generated, git-ignored)
 storage/   uploads/ (evidence, outside web root), logs/
 sql/       schema.sql, roles.sql, setup.sh, demo_excessive_privileges.sql, privilege_demo.sh
-scripts/   create_superadmin.php, setup_https.sh
+scripts/   create_superadmin.php, setup_https.sh (Linux); setup.ps1, create_superadmin.ps1 (Windows)
 docs/      SECURITY.md, HTTPS.md, privilege-demo.md
-tests/     run_tests.sh
+tests/     run_tests.sh (Linux)
+start.sh   dev server (Linux); start.ps1 / start.bat (Windows)
 ```
