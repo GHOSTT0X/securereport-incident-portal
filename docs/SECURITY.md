@@ -1,0 +1,86 @@
+# Security controls: where each one is implemented
+
+## Application controls
+
+| # | Control | File / function |
+|---|---|---|
+| 1 | Password hashing: Argon2id (bcrypt fallback), `password_verify`, rehash on login | `src/security.php` `hash_password()`; `src/auth.php` `attempt_login()` |
+| 2 | Password policy: min 10 / max 128 chars | `src/security.php` `password_policy_error()`; used in `register.php`, `change_password.php`, `scripts/create_superadmin.php` |
+| 3 | Access codes: CSPRNG (`random_int`), 12 chars, stored only as an Argon2id hash, shown once | `src/security.php` `random_access_code()`; `public/report.php` |
+| 4 | SQL injection: PDO prepared statements only, `ATTR_EMULATE_PREPARES=false`, dynamic WHERE built from fixed fragments + placeholders | `src/db.php` `db()`; `public/dashboard.php`, `public/audit.php` |
+| 5 | Input whitelists (type, severity, status, role, dates, IDs) | `src/validation.php`; `dashboard.php`, `report_view.php`, `admin_users.php` |
+| 6 | XSS: `e()` = `htmlspecialchars(ENT_QUOTES)` on every output; JS uses `textContent` | `src/security.php` `e()`; all pages; `public/assets/app.js` |
+| 7 | CSRF: random 256-bit token per session, `hash_equals`, checked **centrally for every POST** (public forms too); logout is POST-only | `src/security.php` `csrf_token()/csrf_field()/csrf_valid()`; `src/bootstrap.php` |
+| 8 | Session cookie: HttpOnly, SameSite=Strict, Secure on HTTPS, strict mode, cookies only | `src/security.php` `start_secure_session()` |
+| 9 | Session fixation: `session_regenerate_id(true)` on login, role change and password change | `src/auth.php` `attempt_login()`, `require_login()`; `change_password.php` |
+| 10 | 15-minute idle timeout | `src/auth.php` `require_login()` (`IDLE_TIMEOUT_SECONDS`) |
+| 11 | Full logout: clear `$_SESSION`, expire cookie, `session_destroy()` | `src/auth.php` `destroy_session()`; `public/logout.php` |
+| 12 | Status/role re-read from DB on **every** request: disabled user kicked out at once, role change applies without re-login | `src/auth.php` `require_login()` |
+| 13 | Server-side RBAC (not just hidden buttons) | `src/auth.php` `require_login()`, `require_role()`; top of every staff page |
+| 14 | Lockout: 5 failures → locked 15 min, generic error, audited | `src/auth.php` `attempt_login()` |
+| 15 | Username enumeration: same message + dummy `password_verify` for unknown users; same for status lookup | `src/auth.php`; `src/security.php` `DUMMY_HASH`; `public/status.php` |
+| 16 | Uploads: ≤3 files, ≤5 MB, extension whitelist, real type via `finfo`, random stored name, stored outside `public/`, mode 0600 | `src/upload.php` `validate_uploads()`, `store_upload()` |
+| 17 | Download only through authenticated script; `Content-Disposition: attachment`, `application/octet-stream`; stored-name regex blocks path traversal | `public/download.php`; `src/upload.php` `is_stored_name()` |
+| 18 | Rate limit per IP: 5 reports / 10 lookups per 10 min (HTTP 429) | `src/security.php` `rate_limit_allow()`; `report.php`, `status.php` |
+| 19 | Client IP = `REMOTE_ADDR` only (X-Forwarded-For ignored, can't be spoofed to bypass limits) | `src/security.php` `client_ip()` |
+| 20 | Rate-limit cleanup (rows > 1 day) on Super Admin dashboard load, via `sr_admin` | `public/dashboard.php` |
+| 21 | Security headers: CSP `default-src 'self'` (no inline JS), X-Frame-Options DENY, nosniff, Referrer-Policy no-referrer, Cache-Control no-store | `src/security.php` `send_security_headers()` |
+| 22 | No errors shown; logged to `storage/logs/php_errors.log`; generic exception page | `src/bootstrap.php`; `start.sh` |
+| 23 | Secrets: DB credentials in git-ignored `config/config.local.php` (mode 600, owned by app user); sample committed | `sql/setup.sh`; `.gitignore`; `config/config.sample.php` |
+| 24 | Audit log: login, failed login, lockout, logout, status/severity change, assignment, deletion, approval/reject/disable/enable, role change, session revoked, downloads | `src/audit.php` `audit()`; callers in `auth.php`, `report_view.php`, `report_delete.php`, `admin_users.php` |
+| 25 | Deletion: Super Admin only + typed confirmation; audit row written **before** delete; evidence files unlinked from disk | `public/report_delete.php` |
+| 26 | Super Admin safety: cannot disable/demote self or the last active Super Admin | `public/admin_users.php` |
+| 27 | New accounts are `analyst` + `pending`; only CLI (root) creates Super Admins | `public/register.php`; `scripts/create_superadmin.php` |
+| 28 | No open redirect: `redirect()` only receives fixed paths | `src/security.php` `redirect()` |
+
+## Database least privilege (`sql/roles.sql`)
+
+The app chooses the MariaDB account by context (`src/db.php`):
+public pages → `sr_public`, login/register/change-password → `sr_auth`,
+logged-in pages → `sr_analyst` or `sr_admin` according to the role **re-read from the DB on every request**.
+Each account has no direct privileges (`REVOKE ALL`) and gets everything from its role via `SET DEFAULT ROLE`.
+
+### role_public (`sr_public`)
+| Grant | Why |
+|---|---|
+| `INSERT (tracking_id, access_code_hash, incident_type, title, description, incident_at, affected_system, severity, contact_*)` on reports | Exactly the reporter's fields. **`status`, `assigned_to`, `created_at`, `updated_at` are not insertable**, so they always get the DB defaults (`New`, `NOW()`). A tampered form can't file a "Closed" or pre-assigned report. |
+| `SELECT (tracking_id, access_code_hash, incident_type, status, updated_at)` on reports | The status lookup needs exactly these columns. It cannot read descriptions or contact data of anyone's report. |
+| **No UPDATE** on reports | With `UPDATE(tracking_id)` the public account could rewrite the tracking ID of *any* report. Instead the tracking number comes from `NEXT VALUE FOR report_seq` **before** a single INSERT. |
+| `SELECT, INSERT` on sequence `report_seq` | What MariaDB requires for `SELECT NEXT VALUE FOR` (verified: INSERT alone fails with ERROR 1142). SELECT only reveals the current counter, which is not secret since tracking numbers are sequential; the access code protects each report. Residual risk: with stolen `sr_public` credentials someone could `SETVAL` the sequence, which only causes duplicate-key failures (DoS), not data exposure. |
+| `INSERT` on evidence | Store file metadata for a new report. |
+| `SELECT, INSERT` on rate_limits | Count recent attempts + record one. |
+
+### role_auth (`sr_auth`)
+| Grant | Why |
+|---|---|
+| `SELECT (id, username, password_hash, role, status, failed_attempts, locked_until)` on users | Login needs the hash, status (pending?) and lock state. Not `created_at`/`last_login`. |
+| `INSERT (username, password_hash)` on users | Registration. **`role` and `status` cannot be inserted**, so they fall back to `analyst`/`pending`. Even a bug or injection in `register.php` cannot create an active Super Admin. |
+| `UPDATE (failed_attempts, locked_until, last_login, password_hash)` on users | Lockout counters, last login, change password. **Not `role`/`status`**, so no self-approval or self-promotion. |
+| `INSERT` on audit_log | Log login, failure, lockout, registration, password change. |
+| *Nothing on reports* | Auth pages never touch reports. |
+
+### role_analyst (`sr_analyst`)
+| Grant | Why |
+|---|---|
+| `SELECT (all columns except access_code_hash)` on reports | Analysts need report content but never the reporter's secret hash (it could be brute-forced offline). |
+| `UPDATE (status, severity, assigned_to, updated_at)` on reports | Only the workflow fields. The reporter's original title/description/contact data can't be altered (evidence integrity). |
+| `SELECT` on evidence | List + download files. |
+| `SELECT, INSERT` on report_notes | Read/add internal notes. No UPDATE/DELETE, so notes are append-only. |
+| `SELECT (id, username, role, status)` on users | Assignee dropdown, note authors, and the per-request session re-check (`status`, `role`). **Never `password_hash`.** |
+| `INSERT` on audit_log | Log their actions. No SELECT: analysts can't read the audit trail. |
+| **No DELETE anywhere** | Even with SQL injection an analyst session can't delete data. |
+
+### role_admin (`sr_admin`)
+| Grant | Why |
+|---|---|
+| `role_analyst` | Everything an analyst can do. |
+| `DELETE` on reports | FR-26. Evidence/notes go via `ON DELETE CASCADE`. |
+| `SELECT (id, username, role, status, failed_attempts, locked_until, created_at, last_login)` on users | User management screen. **No `password_hash`**: even the admin connection can't dump hashes. |
+| `UPDATE (role, status)` on users | Approve/reject/disable/enable/change role. No password or username changes, no INSERT (Super Admins are created only via the root CLI). |
+| `SELECT` on audit_log | FR-28. No UPDATE/DELETE: the audit trail can't be tampered with from the app. |
+| `SELECT, DELETE` on rate_limits | Daily cleanup of old rows. |
+
+### Known limitations (honest notes for the demo)
+* All four DB passwords are in one config file. An attacker with code execution on the server gets all of them. DB roles limit the damage of **SQL injection and logic bugs**, not of a full server compromise.
+* Rate limiting is per IP; many IPs (botnet) can still spread attempts. Lockout is per account, which lets an attacker lock a known username for 15 min (accepted trade-off, logged).
+* The demo runs over HTTP on 127.0.0.1. In production use HTTPS (the cookie `Secure` flag turns on automatically) and add HSTS.
