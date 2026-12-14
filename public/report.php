@@ -2,9 +2,6 @@
 // FR-01..FR-09, FR-11: public incident report form. DB account: sr_public.
 require __DIR__ . '/../src/bootstrap.php';
 
-const REPORT_RATE_MAX    = 5;     // max submissions per IP...
-const REPORT_RATE_WINDOW = 600;   // ...per 10 minutes
-
 $data = [];
 $errors = [];
 $uploadErrors = [];
@@ -13,7 +10,7 @@ $result = null;
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {   // CSRF already verified in bootstrap
     $db = db_public();
 
-    if (!rate_limit_allow($db, 'report', REPORT_RATE_MAX, REPORT_RATE_WINDOW)) {
+    if (!rate_limit_allow($db, 'report')   /* 5 per 10 min, see RATE_LIMITS */) {
         http_response_code(429);
         $errors['_form'] = 'Too many reports from your network. Please wait a few minutes and try again.';
     } else {

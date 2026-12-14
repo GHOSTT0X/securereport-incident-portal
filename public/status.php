@@ -2,9 +2,6 @@
 // FR-10: status lookup with tracking ID + private access code. DB account: sr_public.
 require __DIR__ . '/../src/bootstrap.php';
 
-const LOOKUP_RATE_MAX    = 10;    // lookups per IP...
-const LOOKUP_RATE_WINDOW = 600;   // ...per 10 minutes (slows down code guessing)
-
 $tracking = '';
 $error = null;
 $found = null;
@@ -14,7 +11,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $tracking = strtoupper(input_str($_POST, 'tracking_id'));
     $code = normalize_access_code(input_str($_POST, 'access_code'));
 
-    if (!rate_limit_allow($db, 'lookup', LOOKUP_RATE_MAX, LOOKUP_RATE_WINDOW)) {
+    if (!rate_limit_allow($db, 'lookup')   /* 10 per 10 min */) {
         http_response_code(429);
         $error = 'Too many lookups from your network. Please wait a few minutes.';
     } elseif (!preg_match(TRACKING_ID_REGEX, $tracking) || strlen($code) !== 12) {

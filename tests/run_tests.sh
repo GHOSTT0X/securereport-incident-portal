@@ -2,8 +2,9 @@
 # SecureReport end-to-end security tests with curl + mariadb CLI.
 # Needs: server running (./start.sh) and an existing Super Admin.
 #   ADMIN_USER=admin ADMIN_PASS='...' bash tests/run_tests.sh
-# Note: the run uses 4 of the 5 report submissions allowed per IP per 10 min and
-# ends by triggering the lookup rate limit. Wait 10 minutes before running it again.
+# All requests come from 127.0.0.1, so every section starts by clearing the
+# rate_limits table (through sr_admin, the only account with DELETE on it);
+# each limit is then tested on its own. Re-runnable at any time.
 set -uo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -16,7 +17,7 @@ PASS=0; FAIL=0
 ok()   { echo "  PASS  $1"; PASS=$((PASS+1)); }
 bad()  { echo "  FAIL  $1"; FAIL=$((FAIL+1)); }
 expect() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }   # expect "<desc>" "<test expr>"
-section() { echo; echo "== $1"; }
+section() { clear_limits; echo; echo "== $1"; }
 
 jar()  { echo "$TMP/$1.jar"; }
 # get <jar> <path>: body to stdout
@@ -46,14 +47,12 @@ report_form() {  # report_form <jar> <token> [extra curl args...]
     --form-string "incident_at=$(date +%Y-%m-%dT%H:%M)" --form-string "affected_system=student mail account" \
     --form-string "severity=Medium" --form-string "contact_email=" "$@"; }
 
-# Optional: RESET_LIMITS=1 clears rate_limits first (through sr_admin, which has
-# DELETE on that table) so the suite can be re-run without waiting 10 minutes.
-if [[ "${RESET_LIMITS:-0}" == 1 ]]; then
-  cnf=$(mktemp); chmod 600 "$cnf"
-  php -r '$c=require $argv[1]; $a=$c["accounts"]["admin"]; echo "[client]\nuser={$a["user"]}\npassword={$a["pass"]}\n";' "$APP_DIR/config/config.local.php" > "$cnf"
-  mariadb --defaults-extra-file="$cnf" securereport -e "DELETE FROM rate_limits" && echo "(rate_limits cleared)"
-  rm -f "$cnf"
-fi
+CFG="$APP_DIR/config/config.local.php"
+dbrun() {  # dbrun <account> <sql>: run SQL as one of the app's DB accounts (errors included)
+  local cnf; cnf=$(mktemp); chmod 600 "$cnf"
+  php -r '$c=require $argv[1]; $a=$c["accounts"][$argv[2]]; echo "[client]\nuser={$a["user"]}\npassword={$a["pass"]}\n";' "$CFG" "$1" > "$cnf"
+  mariadb --defaults-extra-file="$cnf" securereport -N -e "$2" 2>&1; rm -f "$cnf"; }
+clear_limits() { dbrun admin "DELETE FROM rate_limits" >/dev/null; }
 
 # ---------------------------------------------------------------------------
 section "Security headers and cookie flags"
@@ -246,11 +245,6 @@ for a in login logout status_change severity_change account_approve account_disa
 done
 
 section "Database-level least privilege (mariadb CLI)"
-CFG="$APP_DIR/config/config.local.php"
-dbrun() {  # dbrun <account> <sql>: prints mariadb output (errors included)
-  local cnf; cnf=$(mktemp); chmod 600 "$cnf"
-  php -r '$c=require $argv[1]; $a=$c["accounts"][$argv[2]]; echo "[client]\nuser={$a["user"]}\npassword={$a["pass"]}\n";' "$CFG" "$1" > "$cnf"
-  mariadb --defaults-extra-file="$cnf" securereport -e "$2" 2>&1; rm -f "$cnf"; }
 denied() { grep -qE 'ERROR (1142|1143|1044|1370)' <<<"$1"; }
 O=$(dbrun analyst "DELETE FROM reports");                           expect "sr_analyst: DELETE FROM reports -> denied"      "denied \"\$O\""
 O=$(dbrun analyst "SELECT username, password_hash FROM users");     expect "sr_analyst: SELECT password_hash -> denied"    "denied \"\$O\""
@@ -266,10 +260,36 @@ O=$(dbrun public  "SELECT * FROM users");                           expect "sr_p
 O=$(dbrun auth    "INSERT INTO users (username, password_hash, role, status) VALUES ('evil','x','superadmin','active')")
 expect "sr_auth: INSERT role/status (active superadmin) -> denied" "denied \"\$O\""
 O=$(dbrun auth    "UPDATE users SET role='superadmin'");             expect "sr_auth: UPDATE role -> denied"                "denied \"\$O\""
+O=$(dbrun auth    "SELECT COUNT(*) FROM rate_limits");             expect "sr_auth: SELECT rate_limits (login limit) works" "! denied \"\$O\""
+O=$(dbrun auth    "DELETE FROM rate_limits");                       expect "sr_auth: DELETE rate_limits -> denied"         "denied \"\$O\""
 O=$(dbrun auth    "SELECT * FROM reports");                         expect "sr_auth: SELECT reports -> denied"             "denied \"\$O\""
 O=$(dbrun admin   "SELECT password_hash FROM users");               expect "sr_admin: SELECT password_hash -> denied"      "denied \"\$O\""
 O=$(dbrun admin   "UPDATE users SET password_hash='x'");            expect "sr_admin: UPDATE password_hash -> denied"      "denied \"\$O\""
 O=$(dbrun admin   "DROP TABLE reports");                            expect "sr_admin: DROP TABLE -> denied"                "denied \"\$O\""
+
+section "Rate limit on login (10 per 10 min per IP, on top of account lockout)"
+CODE429=""
+for i in $(seq 1 12); do
+  R=$(login spray "spray_user_$i" "Spray-Pass-123")       # password spraying: 1 password, many users
+  [[ "$R" == 429* ]] && { CODE429=$i; break; }
+done
+expect "Login attempt #11 blocked with HTTP 429 (got #$CODE429)" "[[ '$CODE429' == 11 ]]"
+expect "429 message shown" "body | grep -q 'Too many login attempts'"
+R=$(login admin2 "$ADMIN_USER" "$ADMIN_PASS")
+expect "Even CORRECT credentials refused while IP is limited" "[[ '$R' == 429* ]]"
+T=$(token spray login.php)
+R=$(post spray login.php -H 'X-Forwarded-For: 10.1.2.3' --data-urlencode "csrf_token=$T" --data-urlencode "username=x" --data-urlencode "password=y")
+expect "Spoofed X-Forwarded-For does NOT bypass the login limit" "[[ '$R' == 429* ]]"
+expect "login_rate_limited recorded in audit_log" "get admin 'audit.php?action=login_rate_limited' | grep -q 'spray_user'"
+
+section "Rate limit on registration (3 per hour per IP)"
+for i in 1 2 3; do register rr "rl_${SUF}_$i" "Reg-Limit-Pass-$i" >/dev/null; done
+expect "3 registrations accepted" "body | grep -q 'must approve it'"
+R=$(register rr "rl_${SUF}_4" "Reg-Limit-Pass-4")
+expect "4th registration blocked with HTTP 429" "[[ '$R' == 429* ]] && body | grep -q 'Too many registrations'"
+expect "Blocked account was NOT created" "! get admin admin_users.php | grep -q 'rl_${SUF}_4'"
+register rr "x" "short" >/dev/null
+expect "Invalid form while limited -> still 429 (no hashing work done)" "body | grep -q 'Too many registrations'"
 
 section "Rate limit on status lookup (10 per 10 min per IP)"
 CODE429=""

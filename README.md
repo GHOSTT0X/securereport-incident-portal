@@ -67,9 +67,9 @@ ADMIN_USER=<superadmin> ADMIN_PASS='<password>' bash tests/run_tests.sh
 ```
 The suite covers CSRF, validation, uploads, status lookup, registration/approval, lockout, RBAC,
 SQL injection, session regeneration/revocation, deletion, and DB-level privileges via the `mariadb` CLI.
-It uses 4 of the 5 report submissions allowed per IP per 10 minutes and ends by triggering the lookup
-rate limit, so wait 10 minutes before re-running it, or prefix the command with `RESET_LIMITS=1`
-(clears `rate_limits` through the `sr_admin` account).
+All requests come from 127.0.0.1, so each test section first clears the `rate_limits` table through
+the `sr_admin` account, then each rate limit is tested on its own. The suite can be re-run any time.
+Don't run it against a server with real users: it clears their rate-limit counters too.
 
 ## Privilege demo (course requirement)
 ```bash

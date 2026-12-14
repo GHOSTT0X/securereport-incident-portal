@@ -21,7 +21,7 @@
 | 15 | Username enumeration: same message + dummy `password_verify` for unknown users; same for status lookup | `src/auth.php`; `src/security.php` `DUMMY_HASH`; `public/status.php` |
 | 16 | Uploads: ≤3 files, ≤5 MB, extension whitelist, real type via `finfo`, random stored name, stored outside `public/`, mode 0600 | `src/upload.php` `validate_uploads()`, `store_upload()` |
 | 17 | Download only through authenticated script; `Content-Disposition: attachment`, `application/octet-stream`; stored-name regex blocks path traversal | `public/download.php`; `src/upload.php` `is_stored_name()` |
-| 18 | Rate limit per IP: 5 reports / 10 lookups per 10 min (HTTP 429) | `src/security.php` `rate_limit_allow()`; `report.php`, `status.php` |
+| 18 | Rate limit per IP (HTTP 429), all limits in one table `RATE_LIMITS`: reports 5 / 10 min, status lookups 10 / 10 min, **logins 10 / 10 min** (every login POST counts, checked before any hashing; stops password spraying across many accounts and makes deliberately locking out the Super Admin much harder), **registrations 3 / hour** (only attempts that pass validation and reach the Argon2 hash count; stops pending-account spam and hashing DoS). Blocked logins are audited as `login_rate_limited` | `src/security.php` `RATE_LIMITS`, `rate_limit_exceeded()`, `rate_limit_record()`, `rate_limit_allow()`; `report.php`, `status.php`, `login.php`, `register.php` |
 | 19 | Client IP = `REMOTE_ADDR` only (X-Forwarded-For ignored, can't be spoofed to bypass limits) | `src/security.php` `client_ip()` |
 | 20 | Rate-limit cleanup (rows > 1 day) on Super Admin dashboard load, via `sr_admin` | `public/dashboard.php` |
 | 21 | Security headers: CSP `default-src 'self'` (no inline JS), X-Frame-Options DENY, nosniff, Referrer-Policy no-referrer, Cache-Control no-store | `src/security.php` `send_security_headers()` |
@@ -58,6 +58,7 @@ Each account has no direct privileges (`REVOKE ALL`) and gets everything from it
 | `INSERT (username, password_hash)` on users | Registration. **`role` and `status` cannot be inserted**, so they fall back to `analyst`/`pending`. Even a bug or injection in `register.php` cannot create an active Super Admin. |
 | `UPDATE (failed_attempts, locked_until, last_login, password_hash)` on users | Lockout counters, last login, change password. **Not `role`/`status`**, so no self-approval or self-promotion. |
 | `INSERT` on audit_log | Log login, failure, lockout, registration, password change. |
+| `SELECT, INSERT` on rate_limits | Per-IP limits on login (10 / 10 min) and registration (3 / hour). No DELETE: only `sr_admin` can clean the table. |
 | *Nothing on reports* | Auth pages never touch reports. |
 
 ### role_analyst (`sr_analyst`)
@@ -83,5 +84,6 @@ Each account has no direct privileges (`REVOKE ALL`) and gets everything from it
 
 ### Known limitations (honest notes for the demo)
 * All four DB passwords are in one config file. An attacker with code execution on the server gets all of them. DB roles limit the damage of **SQL injection and logic bugs**, not of a full server compromise.
-* Rate limiting is per IP; many IPs (botnet) can still spread attempts. Lockout is per account, which lets an attacker lock a known username for 15 min (accepted trade-off, logged).
+* Rate limiting is per IP; many IPs (botnet) can still spread attempts. Lockout is per account, which lets an attacker lock a known username for 15 min (accepted trade-off, logged); the login limit means one IP can lock at most 2 accounts per 10 min.
+* Users behind one shared IP (campus NAT) share the login/report/lookup quotas.
 * The demo runs over HTTP on 127.0.0.1. In production use HTTPS (the cookie `Secure` flag turns on automatically) and add HSTS.

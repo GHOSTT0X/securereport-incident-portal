@@ -122,20 +122,43 @@ function client_ip(): string
     return substr((string)($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 0, 45);
 }
 
+// Per-IP rate limits: [max attempts, window in seconds]
+const RATE_LIMITS = [
+    'report'   => [5, 600],    // public report submissions: 5 per 10 min
+    'lookup'   => [10, 600],   // status lookups: 10 per 10 min (slows code guessing)
+    'login'    => [10, 600],   // login attempts: 10 per 10 min, ON TOP of the per-account
+                               // lockout -> stops password spraying (1 password x many users)
+                               // and makes locking out the Super Admin on purpose much harder
+    'register' => [3, 3600],   // registrations: 3 per hour (Argon2 hashing is expensive,
+                               // and pending-account spam is a DoS on the admin)
+];
+
 /**
  * Simple per-IP rate limit stored in the rate_limits table.
- * Returns false if the IP already made $max attempts in the last $window seconds;
- * otherwise records this attempt and returns true.
+ * True if this IP already made the maximum number of $action attempts in the window.
  */
-function rate_limit_allow(PDO $db, string $action, int $max, int $windowSeconds): bool
+function rate_limit_exceeded(PDO $db, string $action): bool
 {
+    [$max, $window] = RATE_LIMITS[$action];
     $st = $db->prepare('SELECT COUNT(*) FROM rate_limits
                         WHERE ip = ? AND action = ? AND created_at > (NOW() - INTERVAL ? SECOND)');
-    $st->execute([client_ip(), $action, $windowSeconds]);
-    if ((int)$st->fetchColumn() >= $max) {
+    $st->execute([client_ip(), $action, $window]);
+    return (int)$st->fetchColumn() >= $max;
+}
+
+/** Record one attempt for this IP. */
+function rate_limit_record(PDO $db, string $action): void
+{
+    $db->prepare('INSERT INTO rate_limits (ip, action) VALUES (?, ?)')->execute([client_ip(), $action]);
+}
+
+/** Check + record in one step: false if over the limit, else counts this attempt. */
+function rate_limit_allow(PDO $db, string $action): bool
+{
+    if (rate_limit_exceeded($db, $action)) {
         return false;
     }
-    $db->prepare('INSERT INTO rate_limits (ip, action) VALUES (?, ?)')->execute([client_ip(), $action]);
+    rate_limit_record($db, $action);
     return true;
 }
 

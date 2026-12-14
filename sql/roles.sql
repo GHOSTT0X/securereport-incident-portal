@@ -49,6 +49,8 @@ GRANT INSERT (username, password_hash) ON securereport.users TO role_auth;
 GRANT UPDATE (failed_attempts, locked_until, last_login, password_hash)
       ON securereport.users TO role_auth;
 GRANT INSERT ON securereport.audit_log TO role_auth;
+-- Per-IP rate limits on login (10 / 10 min) and registration (3 / hour).
+GRANT SELECT, INSERT ON securereport.rate_limits TO role_auth;
 
 -- ---------- role_analyst: logged-in Security Analyst ----------
 -- Every report column EXCEPT access_code_hash (staff never need it).

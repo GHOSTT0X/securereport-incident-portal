@@ -11,7 +11,13 @@ $username = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $username = input_str($_POST, 'username');
     $password = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
-    if ($username === '' || $password === '' || strlen($password) > MAX_PASSWORD_LENGTH) {
+    // Per-IP limit checked BEFORE any password hashing (cheap to refuse).
+    // Every login POST counts, successful or not.
+    if (!rate_limit_allow(db_auth(), 'login')) {
+        http_response_code(429);
+        audit(db_auth(), 'login_rate_limited', 'ip ' . client_ip(), null, mb_substr($username, 0, 32));
+        $error = 'Too many login attempts from your network. Please wait a few minutes and try again.';
+    } elseif ($username === '' || $password === '' || strlen($password) > MAX_PASSWORD_LENGTH) {
         $error = GENERIC_LOGIN_ERROR;
     } else {
         $error = attempt_login(mb_substr($username, 0, 64), $password);

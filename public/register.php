@@ -26,8 +26,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors['confirm'] = 'Passwords do not match.';
     }
 
-    if (!$errors) {
-        $db = db_auth();
+    $db = db_auth();
+    if (rate_limit_exceeded($db, 'register')) {
+        // 3 per IP per hour. Checked first so a blocked IP costs us no hashing.
+        http_response_code(429);
+        $errors = ['_form' => 'Too many registrations from your network. Please try again later.'];
+    } elseif (!$errors) {
+        // Count only attempts that reach the expensive Argon2 hash (typos in
+        // the form don't use up the quota).
+        rate_limit_record($db, 'register');
         try {
             $db->prepare('INSERT INTO users (username, password_hash) VALUES (?, ?)')
                ->execute([$username, hash_password($password)]);
@@ -49,6 +56,7 @@ page_header('Register');
   <div class="alert success">Account created. A Super Admin must approve it before you can log in.</div>
   <p><a href="login.php">Go to login</a></p>
 <?php else: ?>
+<?php if (isset($errors['_form'])): ?><div class="alert error"><?= e($errors['_form']) ?></div><?php endif; ?>
 <form method="post" action="register.php" class="narrow" novalidate>
   <?= csrf_field() ?>
   <label>Username<input type="text" name="username" required maxlength="32" autocomplete="username" value="<?= e($username) ?>"></label>
