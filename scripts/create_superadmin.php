@@ -1,12 +1,14 @@
 <?php
 // Create the FIRST Super Admin (and any later one) from the command line.
 //
-//   sudo php scripts/create_superadmin.php
+//   Linux:    sudo php scripts/create_superadmin.php
+//   Windows:  powershell -ExecutionPolicy Bypass -File scripts\create_superadmin.ps1
 //
-// Why sudo: the web DB accounts deliberately CANNOT create an active
+// Why root: the web DB accounts deliberately CANNOT create an active
 // superadmin (sr_auth may only insert username + password_hash; role and
-// status default to analyst/pending). So this script connects as MariaDB
-// root through the unix socket, which only the OS root user can do.
+// status default to analyst/pending). So this script connects as MariaDB root:
+//   - Linux: through the unix socket, which only the OS root user can do (sudo)
+//   - Windows: over TCP (127.0.0.1) with the MariaDB root password
 // No default passwords: you type the password, it is hashed with Argon2id.
 declare(strict_types=1);
 
@@ -17,7 +19,9 @@ define('APP_ROOT', dirname(__DIR__));
 require APP_ROOT . '/src/security.php';
 date_default_timezone_set(APP_TIMEZONE);
 
-if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
+const IS_WINDOWS = PHP_OS_FAMILY === 'Windows';
+
+if (!IS_WINDOWS && function_exists('posix_geteuid') && posix_geteuid() !== 0) {
     fwrite(STDERR, "Run with sudo: sudo php scripts/create_superadmin.php\n");
     exit(1);
 }
@@ -27,6 +31,20 @@ function prompt(string $label, bool $hidden = false): string
 {
     echo $label;
     $tty = stream_isatty(STDIN);
+    if ($hidden && $tty && IS_WINDOWS) {
+        // Windows has no stty. Let PowerShell read the password with
+        // Read-Host -AsSecureString (typing shows as *) and hand it back to
+        // us through a pipe, never as a command-line argument.
+        // (scripts/create_superadmin.ps1 is the recommended way on Windows: it
+        // asks for everything itself and passes it on STDIN, so this branch is
+        // only used when someone runs the .php file directly in a console.)
+        $line = shell_exec('powershell -NoProfile -Command "$s = Read-Host -AsSecureString; '
+            . '$b = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); '
+            . '[Console]::Out.Write([Runtime.InteropServices.Marshal]::PtrToStringBSTR($b)); '
+            . '[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b)"');
+        echo "\n";
+        return is_string($line) ? rtrim($line, "\r\n") : '';
+    }
     if ($hidden && $tty) {
         shell_exec('stty -echo');
     }
@@ -53,15 +71,23 @@ if (!hash_equals($password, prompt('Repeat password: ', true))) {
     exit(1);
 }
 
-$socket = '/run/mysqld/mysqld.sock';
-if (is_file(APP_ROOT . '/config/config.local.php')) {
-    $cfg = require APP_ROOT . '/config/config.local.php';
-    $socket = $cfg['db']['socket'] ?: $socket;
+$cfg = is_file(APP_ROOT . '/config/config.local.php') ? require APP_ROOT . '/config/config.local.php' : [];
+if (IS_WINDOWS) {
+    // Windows: no unix socket and no "OS root = DB root" shortcut, so MariaDB
+    // root logs in over TCP with its password (set during the MariaDB install).
+    $host = $cfg['db']['host'] ?? '127.0.0.1';
+    $port = (int)($cfg['db']['port'] ?? 3306);
+    $dsn = "mysql:host=$host;port=$port;dbname=securereport;charset=utf8mb4";
+    $rootPassword = prompt('MariaDB root password: ', true);
+} else {
+    // Linux: root via unix_socket authentication: no root password exists or is needed.
+    $socket = ($cfg['db']['socket'] ?? '') ?: '/run/mysqld/mysqld.sock';
+    $dsn = "mysql:unix_socket=$socket;dbname=securereport;charset=utf8mb4";
+    $rootPassword = '';
 }
 
 try {
-    // root via unix_socket authentication: no root password exists or is needed.
-    $db = new PDO("mysql:unix_socket=$socket;dbname=securereport;charset=utf8mb4", 'root', '', [
+    $db = new PDO($dsn, 'root', $rootPassword, [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_EMULATE_PREPARES => false,
     ]);
