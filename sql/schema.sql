@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS users (
   status          ENUM('pending','active','rejected','disabled') NOT NULL DEFAULT 'pending',
   failed_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,   -- for account lockout
   locked_until    DATETIME NULL,
+  session_version INT UNSIGNED NOT NULL DEFAULT 1,       -- +1 on password change: ends other sessions
   created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   last_login      DATETIME NULL
 ) ENGINE=InnoDB;
@@ -93,3 +94,8 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_ip_action_time (ip, action, created_at)
 ) ENGINE=InnoDB;
+
+-- ---------- Upgrades for databases created by an older version ----------
+-- (no-ops on a fresh install; lets setup.sh run without --reset)
+ALTER TABLE users ADD COLUMN IF NOT EXISTS
+  session_version INT UNSIGNED NOT NULL DEFAULT 1 AFTER locked_until;

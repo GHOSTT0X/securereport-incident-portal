@@ -31,7 +31,8 @@ page_header('Staff login');
 ?>
 <h1>Staff login</h1>
 <?php if (isset($_GET['timeout'])): ?><div class="alert info">Your session expired after 15 minutes of inactivity.</div><?php endif; ?>
-<?php if (isset($_GET['revoked'])): ?><div class="alert error">Your session was ended because your account is no longer active.</div><?php endif; ?>
+<?php if (isset($_GET['revoked'])): ?><div class="alert error">Your session was ended (account no longer active, or the password was changed). Please log in again.</div><?php endif; ?>
+<?php if (isset($_GET['locked'])): ?><div class="alert error">Too many wrong passwords: the account is locked for 15 minutes and you were logged out.</div><?php endif; ?>
 <?php if (isset($_GET['bye'])): ?><div class="alert success">You have been logged out.</div><?php endif; ?>
 <?php if ($error): ?><div class="alert error"><?= e($error) ?></div><?php endif; ?>
 <form method="post" action="login.php" class="narrow">

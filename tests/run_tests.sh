@@ -216,9 +216,14 @@ admin_act "$ADMIN_ID" role analyst; get admin admin_users.php > "$TMP/body"
 expect "Super Admin cannot demote self" "body | grep -q 'cannot disable or demote your own'"
 
 section "Change password and logout"
+login u3other "$U3" "$P3" >/dev/null                 # a SECOND session of the same user
+expect "Second session of $U3 works before the change" "[[ \"\$(status u3other dashboard.php)\" == 200* ]]"
 T=$(token u3 change_password.php); NEWP3="New-Role-Pass-$SUF"
 R=$(post u3 change_password.php --data-urlencode "csrf_token=$T" --data-urlencode "current=$P3" --data-urlencode "new=$NEWP3" --data-urlencode "confirm=$NEWP3")
 expect "Change own password -> success" "[[ '$R' == 302*dashboard.php ]]"
+expect "Session that changed the password stays logged in" "[[ \"\$(status u3 dashboard.php)\" == 200* ]]"
+expect "OTHER session of the same user is logged out (session_version)" "[[ \"\$(status u3other dashboard.php)\" == 302*login.php?revoked=1 ]]"
+expect "session_revoked 'password changed' in audit_log" "get admin 'audit.php?action=session_revoked' | grep -q 'password changed'"
 OLD_SID=$(sid u3)
 T=$(token u3 dashboard.php)
 R=$(post u3 logout.php --data-urlencode "csrf_token=$T")
@@ -228,6 +233,23 @@ expect "Old session ID is dead after logout" "[[ '$R' == 302*login.php ]]"
 login u3b "$U3" "$P3" >/dev/null
 expect "Old password no longer works" "body | grep -q 'Invalid username or password'"
 expect "New password works" "[[ \"\$(login u3c '$U3' '$NEWP3')\" == 302* ]]"
+
+U4="pwguess_$SUF"; P4="Pw-Guess-Pass-$SUF"
+register r4 "$U4" "$P4" >/dev/null; admin_act "$(user_id "$U4")" approve
+login u4 "$U4" "$P4" >/dev/null
+for i in 1 2 3 4; do
+  T=$(token u4 change_password.php)
+  post u4 change_password.php --data-urlencode "csrf_token=$T" --data-urlencode "current=guess-$i-xxxxx" \
+       --data-urlencode "new=Another-Pass-123" --data-urlencode "confirm=Another-Pass-123" >/dev/null
+done
+expect "4 wrong 'current password' -> error, still logged in" "body | grep -q 'Current password is wrong' && [[ \"\$(status u4 dashboard.php)\" == 200* ]]"
+T=$(token u4 change_password.php)
+R=$(post u4 change_password.php --data-urlencode "csrf_token=$T" --data-urlencode "current=guess-5-xxxxx" \
+     --data-urlencode "new=Another-Pass-123" --data-urlencode "confirm=Another-Pass-123")
+expect "5th wrong 'current password' -> locked and logged out" "[[ '$R' == 302*login.php?locked=1 && \"\$(status u4 dashboard.php)\" == 302*login.php ]]"
+login u4b "$U4" "$P4" >/dev/null
+expect "Correct login password refused while locked" "body | grep -q 'Invalid username or password'"
+expect "Lockout after password_change_failed in audit_log" "get admin 'audit.php?action=lockout' | grep -q 'after password_change_failed'"
 
 section "Super Admin deletes report"
 FILES_BEFORE=$(ls "$APP_DIR/storage/uploads" | grep -c '^[a-f0-9]')
@@ -265,6 +287,8 @@ O=$(dbrun auth    "DELETE FROM rate_limits");                       expect "sr_a
 O=$(dbrun auth    "SELECT * FROM reports");                         expect "sr_auth: SELECT reports -> denied"             "denied \"\$O\""
 O=$(dbrun admin   "SELECT password_hash FROM users");               expect "sr_admin: SELECT password_hash -> denied"      "denied \"\$O\""
 O=$(dbrun admin   "UPDATE users SET password_hash='x'");            expect "sr_admin: UPDATE password_hash -> denied"      "denied \"\$O\""
+O=$(dbrun analyst "UPDATE users SET session_version = 99");      expect "sr_analyst: UPDATE session_version -> denied"  "denied \"\$O\""
+O=$(dbrun admin   "UPDATE users SET session_version = 99");      expect "sr_admin: UPDATE session_version -> denied"    "denied \"\$O\""
 O=$(dbrun admin   "DROP TABLE reports");                            expect "sr_admin: DROP TABLE -> denied"                "denied \"\$O\""
 
 section "Rate limit on login (10 per 10 min per IP, on top of account lockout)"

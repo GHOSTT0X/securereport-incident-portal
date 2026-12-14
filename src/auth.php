@@ -13,7 +13,7 @@ const GENERIC_LOGIN_ERROR = 'Invalid username or password.';
 function attempt_login(string $username, string $password): ?string
 {
     $db = db_auth();
-    $st = $db->prepare('SELECT id, username, password_hash, role, status, failed_attempts,
+    $st = $db->prepare('SELECT id, username, password_hash, role, status, failed_attempts, session_version,
                                (locked_until IS NOT NULL AND locked_until > NOW()) AS is_locked
                         FROM users WHERE username = ?');
     $st->execute([$username]);
@@ -36,17 +36,7 @@ function attempt_login(string $username, string $password): ?string
     }
 
     if (!$passwordOk) {
-        $failed = (int)$user['failed_attempts'] + 1;
-        if ($failed >= MAX_FAILED_LOGINS) {
-            // 5th failure -> lock for 15 minutes and reset the counter.
-            $db->prepare('UPDATE users SET failed_attempts = 0,
-                          locked_until = NOW() + INTERVAL ? MINUTE WHERE id = ?')
-               ->execute([LOCKOUT_MINUTES, $uid]);
-            audit($db, 'lockout', 'user #' . $uid, $uid, $user['username']);
-        } else {
-            $db->prepare('UPDATE users SET failed_attempts = ? WHERE id = ?')->execute([$failed, $uid]);
-            audit($db, 'login_failed', 'user #' . $uid, $uid, $user['username']);
-        }
+        record_failed_password($db, $uid, $user['username'], (int)$user['failed_attempts'], 'login_failed');
         return GENERIC_LOGIN_ERROR;
     }
 
@@ -72,11 +62,33 @@ function attempt_login(string $username, string $password): ?string
         'user_id'       => $uid,
         'username'      => $user['username'],
         'role'          => $user['role'],
+        'session_version' => (int)$user['session_version'], // compared on every request
         'last_activity' => time(),
         'csrf_token'    => bin2hex(random_bytes(32)), // fresh CSRF token too
     ];
     audit($db, 'login', 'user #' . $uid);
     return null;
+}
+
+/**
+ * Count one wrong password for an account (wrong login password OR wrong
+ * "current password" on the change-password page). The 5th failure locks
+ * the account for 15 minutes and resets the counter.
+ * Returns true if the account is now locked. $db must be sr_auth.
+ */
+function record_failed_password(PDO $db, int $uid, string $username, int $failedSoFar, string $failAction): bool
+{
+    $failed = $failedSoFar + 1;
+    if ($failed >= MAX_FAILED_LOGINS) {
+        $db->prepare('UPDATE users SET failed_attempts = 0,
+                      locked_until = NOW() + INTERVAL ? MINUTE WHERE id = ?')
+           ->execute([LOCKOUT_MINUTES, $uid]);
+        audit($db, 'lockout', 'user #' . $uid . ' (after ' . $failAction . ')', $uid, $username);
+        return true;
+    }
+    $db->prepare('UPDATE users SET failed_attempts = ? WHERE id = ?')->execute([$failed, $uid]);
+    audit($db, $failAction, 'user #' . $uid, $uid, $username);
+    return false;
 }
 
 /** Completely end the session: data, cookie, server-side file. */
@@ -95,8 +107,10 @@ function destroy_session(): void
  * Gate for every staff page (FR-15/16). Checks, in order:
  *  1. logged in?               -> otherwise redirect to login
  *  2. idle more than 15 min?   -> destroy session
- *  3. re-read status + role from the DB on EVERY request:
- *     a disabled user is kicked out immediately, a role change applies at once.
+ *  3. re-read status, role and session_version from the DB on EVERY request:
+ *     a disabled user is kicked out immediately, a role change applies at once,
+ *     and after a password change every OTHER session of that user is ended
+ *     (their stored session_version no longer matches).
  * Returns the fresh user row.
  */
 function require_login(): array
@@ -110,12 +124,18 @@ function require_login(): array
         redirect('login.php?timeout=1');
     }
 
-    $st = db_staff()->prepare('SELECT id, username, role, status FROM users WHERE id = ?');
+    $st = db_staff()->prepare('SELECT id, username, role, status, session_version FROM users WHERE id = ?');
     $st->execute([(int)$_SESSION['user_id']]);
     $user = $st->fetch();
 
+    $reason = null;
     if (!$user || $user['status'] !== 'active') {
-        audit(db_staff(), 'session_revoked', 'user #' . $_SESSION['user_id']);
+        $reason = 'account not active';
+    } elseif ((int)$user['session_version'] !== (int)($_SESSION['session_version'] ?? -1)) {
+        $reason = 'password changed';
+    }
+    if ($reason !== null) {
+        audit(db_staff(), 'session_revoked', 'user #' . $_SESSION['user_id'] . ': ' . $reason);
         destroy_session();
         redirect('login.php?revoked=1');
     }

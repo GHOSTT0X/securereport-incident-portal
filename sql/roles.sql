@@ -39,14 +39,16 @@ GRANT INSERT ON securereport.evidence TO role_public;
 GRANT SELECT, INSERT ON securereport.rate_limits TO role_public;
 
 -- ---------- role_auth: login, registration, change password ----------
-GRANT SELECT (id, username, password_hash, role, status, failed_attempts, locked_until)
+GRANT SELECT (id, username, password_hash, role, status, failed_attempts, locked_until,
+              session_version)
       ON securereport.users TO role_auth;
 -- Registration may only set username + password_hash. role/status fall back
 -- to the defaults ('analyst', 'pending'): a bug in register.php still can't
 -- create an active superadmin.
 GRANT INSERT (username, password_hash) ON securereport.users TO role_auth;
--- Lockout counters, last login, and password changes. NOT role/status.
-GRANT UPDATE (failed_attempts, locked_until, last_login, password_hash)
+-- Lockout counters, last login, password changes (+ session_version, bumped
+-- on password change to end the user's other sessions). NOT role/status.
+GRANT UPDATE (failed_attempts, locked_until, last_login, password_hash, session_version)
       ON securereport.users TO role_auth;
 GRANT INSERT ON securereport.audit_log TO role_auth;
 -- Per-IP rate limits on login (10 / 10 min) and registration (3 / hour).
@@ -64,8 +66,8 @@ GRANT UPDATE (status, severity, assigned_to, updated_at)
 GRANT SELECT ON securereport.evidence TO role_analyst;
 GRANT SELECT, INSERT ON securereport.report_notes TO role_analyst;
 -- Users: enough for the assignee dropdown and the per-request session
--- re-check (status/role). Never password_hash.
-GRANT SELECT (id, username, role, status) ON securereport.users TO role_analyst;
+-- re-check (status, role, session_version). Never password_hash.
+GRANT SELECT (id, username, role, status, session_version) ON securereport.users TO role_analyst;
 GRANT INSERT ON securereport.audit_log TO role_analyst;
 -- Note: no DELETE anywhere for analysts.
 
@@ -73,7 +75,8 @@ GRANT INSERT ON securereport.audit_log TO role_analyst;
 GRANT role_analyst TO role_admin;               -- inherits everything above
 GRANT DELETE ON securereport.reports TO role_admin;
 -- User management: read everything except password_hash; change role/status only.
-GRANT SELECT (id, username, role, status, failed_attempts, locked_until, created_at, last_login)
+GRANT SELECT (id, username, role, status, failed_attempts, locked_until, session_version,
+              created_at, last_login)
       ON securereport.users TO role_admin;
 GRANT UPDATE (role, status) ON securereport.users TO role_admin;
 GRANT SELECT ON securereport.audit_log TO role_admin;

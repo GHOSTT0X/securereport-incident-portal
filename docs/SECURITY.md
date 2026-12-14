@@ -15,9 +15,9 @@
 | 9 | Session fixation: `session_regenerate_id(true)` on login, role change and password change | `src/auth.php` `attempt_login()`, `require_login()`; `change_password.php` |
 | 10 | 15-minute idle timeout | `src/auth.php` `require_login()` (`IDLE_TIMEOUT_SECONDS`) |
 | 11 | Full logout: clear `$_SESSION`, expire cookie, `session_destroy()` | `src/auth.php` `destroy_session()`; `public/logout.php` |
-| 12 | Status/role re-read from DB on **every** request: disabled user kicked out at once, role change applies without re-login | `src/auth.php` `require_login()` |
+| 12 | Status, role and `session_version` re-read from DB on **every** request: disabled user kicked out at once, role change applies without re-login. A password change does `session_version + 1`, so **every other session of that user** (e.g. a stolen cookie) is logged out on its next request; the session that made the change keeps working | `src/auth.php` `require_login()`; `public/change_password.php`; `sql/schema.sql` `users.session_version` |
 | 13 | Server-side RBAC (not just hidden buttons) | `src/auth.php` `require_login()`, `require_role()`; top of every staff page |
-| 14 | Lockout: 5 failures → locked 15 min, generic error, audited | `src/auth.php` `attempt_login()` |
+| 14 | Lockout: 5 failures → locked 15 min, generic error, audited. Wrong **"current password" on the change-password page counts too**, so a hijacked session can't be used to guess the password; the 5th failure there locks the account and logs the session out | `src/auth.php` `record_failed_password()`, `attempt_login()`; `public/change_password.php` |
 | 15 | Username enumeration: same message + dummy `password_verify` for unknown users; same for status lookup | `src/auth.php`; `src/security.php` `DUMMY_HASH`; `public/status.php` |
 | 16 | Uploads: ≤3 files, ≤5 MB, extension whitelist, real type via `finfo`, random stored name, stored outside `public/`, mode 0600 | `src/upload.php` `validate_uploads()`, `store_upload()` |
 | 17 | Download only through authenticated script; `Content-Disposition: attachment`, `application/octet-stream`; stored-name regex blocks path traversal | `public/download.php`; `src/upload.php` `is_stored_name()` |
@@ -54,9 +54,9 @@ Each account has no direct privileges (`REVOKE ALL`) and gets everything from it
 ### role_auth (`sr_auth`)
 | Grant | Why |
 |---|---|
-| `SELECT (id, username, password_hash, role, status, failed_attempts, locked_until)` on users | Login needs the hash, status (pending?) and lock state. Not `created_at`/`last_login`. |
+| `SELECT (id, username, password_hash, role, status, failed_attempts, locked_until, session_version)` on users | Login needs the hash, status (pending?), lock state, and the session version to store in the new session. Not `created_at`/`last_login`. |
 | `INSERT (username, password_hash)` on users | Registration. **`role` and `status` cannot be inserted**, so they fall back to `analyst`/`pending`. Even a bug or injection in `register.php` cannot create an active Super Admin. |
-| `UPDATE (failed_attempts, locked_until, last_login, password_hash)` on users | Lockout counters, last login, change password. **Not `role`/`status`**, so no self-approval or self-promotion. |
+| `UPDATE (failed_attempts, locked_until, last_login, password_hash, session_version)` on users | Lockout counters, last login, change password (+ `session_version` bump that ends other sessions). **Not `role`/`status`**, so no self-approval or self-promotion. |
 | `INSERT` on audit_log | Log login, failure, lockout, registration, password change. |
 | `SELECT, INSERT` on rate_limits | Per-IP limits on login (10 / 10 min) and registration (3 / hour). No DELETE: only `sr_admin` can clean the table. |
 | *Nothing on reports* | Auth pages never touch reports. |
@@ -68,7 +68,7 @@ Each account has no direct privileges (`REVOKE ALL`) and gets everything from it
 | `UPDATE (status, severity, assigned_to, updated_at)` on reports | Only the workflow fields. The reporter's original title/description/contact data can't be altered (evidence integrity). |
 | `SELECT` on evidence | List + download files. |
 | `SELECT, INSERT` on report_notes | Read/add internal notes. No UPDATE/DELETE, so notes are append-only. |
-| `SELECT (id, username, role, status)` on users | Assignee dropdown, note authors, and the per-request session re-check (`status`, `role`). **Never `password_hash`.** |
+| `SELECT (id, username, role, status, session_version)` on users | Assignee dropdown, note authors, and the per-request session re-check (`status`, `role`, `session_version`). **Never `password_hash`**, and no UPDATE on users. |
 | `INSERT` on audit_log | Log their actions. No SELECT: analysts can't read the audit trail. |
 | **No DELETE anywhere** | Even with SQL injection an analyst session can't delete data. |
 
@@ -77,7 +77,7 @@ Each account has no direct privileges (`REVOKE ALL`) and gets everything from it
 |---|---|
 | `role_analyst` | Everything an analyst can do. |
 | `DELETE` on reports | FR-26. Evidence/notes go via `ON DELETE CASCADE`. |
-| `SELECT (id, username, role, status, failed_attempts, locked_until, created_at, last_login)` on users | User management screen. **No `password_hash`**: even the admin connection can't dump hashes. |
+| `SELECT (id, username, role, status, failed_attempts, locked_until, session_version, created_at, last_login)` on users | User management screen + session re-check. **No `password_hash`**: even the admin connection can't dump hashes. |
 | `UPDATE (role, status)` on users | Approve/reject/disable/enable/change role. No password or username changes, no INSERT (Super Admins are created only via the root CLI). |
 | `SELECT` on audit_log | FR-28. No UPDATE/DELETE: the audit trail can't be tampered with from the app. |
 | `SELECT, DELETE` on rate_limits | Daily cleanup of old rows. |
