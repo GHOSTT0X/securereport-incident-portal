@@ -23,9 +23,11 @@ function db(string $account): PDO
     if (!isset($pool[$account])) {
         $cfg = app_config();
         $acc = $cfg['accounts'][$account] ?? throw new RuntimeException("Unknown DB account $account");
+        // Linux: unix socket (config 'socket'). Windows: socket '' -> TCP host + port.
+        $port = (int)($cfg['db']['port'] ?? 3306);
         $dsn = !empty($cfg['db']['socket'])
             ? "mysql:unix_socket={$cfg['db']['socket']};dbname={$cfg['db']['name']};charset=utf8mb4"
-            : "mysql:host={$cfg['db']['host']};dbname={$cfg['db']['name']};charset=utf8mb4";
+            : "mysql:host={$cfg['db']['host']};port=$port;dbname={$cfg['db']['name']};charset=utf8mb4";
         $pool[$account] = new PDO($dsn, $acc['user'], $acc['pass'], [
             PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION, // errors -> exceptions (logged, not shown)
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,

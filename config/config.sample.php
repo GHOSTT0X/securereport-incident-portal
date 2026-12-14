@@ -5,7 +5,8 @@
 return [
     'db' => [
         'host'   => 'localhost',
-        'socket' => '/run/mysqld/mysqld.sock', // set to '' to use TCP host instead
+        'socket' => '/run/mysqld/mysqld.sock', // Linux. Windows: '' -> TCP host + port below
+        'port'   => 3306,
         'name'   => 'securereport',
     ],
     // One MariaDB account per context (see sql/roles.sql)
