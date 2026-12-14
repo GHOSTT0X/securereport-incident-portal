@@ -99,9 +99,3 @@ function validate_report(array $post): array
 
     return [$d, $err];
 }
-
-/** Empty string -> NULL for optional DB columns. */
-function nullable(string $s): ?string
-{
-    return $s === '' ? null : $s;
-}

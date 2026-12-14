@@ -15,6 +15,7 @@ error_reporting(E_ALL);
 require APP_ROOT . '/src/security.php';
 date_default_timezone_set(APP_TIMEZONE);
 require APP_ROOT . '/src/db.php';
+require APP_ROOT . '/src/crypto.php';
 require APP_ROOT . '/src/audit.php';
 require APP_ROOT . '/src/auth.php';
 require APP_ROOT . '/src/validation.php';

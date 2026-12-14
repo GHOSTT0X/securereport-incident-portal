@@ -29,6 +29,12 @@ if (!$report) {
     exit;
 }
 
+// Contact details are encrypted in the DB. This page is the ONLY place they
+// are decrypted, for display to staff (never in lists, search or exports).
+foreach (['contact_name', 'contact_email', 'contact_phone'] as $col) {
+    $report[$col] = decrypt_field($report[$col]);
+}
+
 // Active staff for the "assign to" dropdown.
 $staff = $db->query("SELECT id, username FROM users WHERE status = 'active' ORDER BY username")->fetchAll(PDO::FETCH_KEY_PAIR);
 

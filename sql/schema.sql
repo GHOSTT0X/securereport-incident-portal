@@ -37,9 +37,13 @@ CREATE TABLE IF NOT EXISTS reports (
   severity         ENUM('Low','Medium','High','Critical') NOT NULL,
   status           ENUM('New','Under Review','In Progress','Resolved','Closed','Rejected')
                    NOT NULL DEFAULT 'New',
-  contact_name     VARCHAR(100) NULL,                    -- all contact fields optional (anonymous)
-  contact_email    VARCHAR(254) NULL,
-  contact_phone    VARCHAR(20)  NULL,
+  -- Contact fields: optional (NULL = anonymous) and ENCRYPTED (src/crypto.php).
+  -- Stored as base64(24-byte nonce + ciphertext + 16-byte MAC), so the columns
+  -- are wider than the input: 100 chars UTF-8 (<=400 bytes) -> 588 base64 chars,
+  -- email <=254 bytes -> 392, phone <=20 -> 80.
+  contact_name     VARCHAR(600) NULL,
+  contact_email    VARCHAR(400) NULL,
+  contact_phone    VARCHAR(100) NULL,
   assigned_to      INT UNSIGNED NULL,
   created_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -99,3 +103,7 @@ CREATE TABLE IF NOT EXISTS rate_limits (
 -- (no-ops on a fresh install; lets setup.sh run without --reset)
 ALTER TABLE users ADD COLUMN IF NOT EXISTS
   session_version INT UNSIGNED NOT NULL DEFAULT 1 AFTER locked_until;
+ALTER TABLE reports
+  MODIFY contact_name  VARCHAR(600) NULL,
+  MODIFY contact_email VARCHAR(400) NULL,
+  MODIFY contact_phone VARCHAR(100) NULL;

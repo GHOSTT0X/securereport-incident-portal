@@ -15,4 +15,7 @@ return [
         'analyst' => ['user' => 'sr_analyst', 'pass' => 'CHANGE_ME'],
         'admin'   => ['user' => 'sr_admin',   'pass' => 'CHANGE_ME'],
     ],
+    // Encryption key for contact details (32 bytes, base64). Generate with:
+    //   php -r 'echo base64_encode(sodium_crypto_secretbox_keygen()), "\n";'
+    'crypto_key' => 'CHANGE_ME',
 ];

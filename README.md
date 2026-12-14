@@ -45,6 +45,9 @@ sudo php scripts/create_superadmin.php
    config or write uploads.
 
 Re-running `setup.sh` keeps the data but recreates the DB accounts with new passwords and a new config.
+It also generates the **encryption key for contact details** on the first run and keeps it on every re-run.
+**Back up `config/config.local.php`**: if the key is lost, contact details of existing reports can never
+be decrypted (see docs/SECURITY.md, "Encryption key handling").
 
 ### Why `create_superadmin.php` needs sudo
 On purpose, **no web DB account can create an active Super Admin**. `sr_auth` may only INSERT

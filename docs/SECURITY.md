@@ -26,13 +26,14 @@
 | 20 | Rate-limit cleanup (rows > 1 day) on Super Admin dashboard load, via `sr_admin` | `public/dashboard.php` |
 | 21 | Security headers: CSP `default-src 'self'` (no inline JS), X-Frame-Options DENY, nosniff, Referrer-Policy no-referrer, Cache-Control no-store | `src/security.php` `send_security_headers()` |
 | 22 | No errors shown; logged to `storage/logs/php_errors.log`; generic exception page | `src/bootstrap.php`; `start.sh` |
-| 23 | Secrets: DB credentials in git-ignored `config/config.local.php` (mode 600, owned by app user); sample committed | `sql/setup.sh`; `.gitignore`; `config/config.sample.php` |
+| 23 | Secrets: DB credentials **and the encryption key** in git-ignored `config/config.local.php` (mode 600, owned by app user); sample committed | `sql/setup.sh`; `.gitignore`; `config/config.sample.php` |
 | 24 | Audit log: login, failed login, lockout, logout, status/severity change, assignment, deletion, approval/reject/disable/enable, role change, session revoked, downloads | `src/audit.php` `audit()`; callers in `auth.php`, `report_view.php`, `report_delete.php`, `admin_users.php` |
 | 25 | Deletion: Super Admin only + typed confirmation; audit row written **before** delete; evidence files unlinked from disk | `public/report_delete.php` |
 | 26 | Super Admin safety: cannot disable/demote self or the last active Super Admin | `public/admin_users.php` |
 | 27 | New accounts are `analyst` + `pending`; only CLI (root) creates Super Admins | `public/register.php`; `scripts/create_superadmin.php` |
 | 28 | No open redirect: `redirect()` only receives fixed paths | `src/security.php` `redirect()` |
 | 29 | One clock: PHP runs in `Asia/Amman`, and every PDO connection runs `SET time_zone = ?` with PHP's current offset (e.g. `+03:00`), so audit/lockout/rate-limit times from MariaDB and PHP agree. An offset is used because this MariaDB has no time-zone tables (`'Asia/Amman'` → ERROR 1298) | `src/security.php` `APP_TIMEZONE`; `src/bootstrap.php`; `src/db.php` `db()`; `scripts/create_superadmin.php` |
+| 30 | **Encryption at rest** for contact name/email/phone: libsodium `sodium_crypto_secretbox` (XSalsa20-Poly1305, authenticated), fresh random 24-byte nonce per value, stored as `base64(nonce ‖ ciphertext ‖ MAC)`. Decrypted **only** in `report_view.php`. A modified ciphertext fails the MAC and shows `[unreadable…]` instead of wrong data. Key handling: see below | `src/crypto.php` `encrypt_field()`, `decrypt_field()`; `public/report.php`; `public/report_view.php`; `sql/schema.sql` (wider columns) |
 
 ## Database least privilege (`sql/roles.sql`)
 
@@ -81,6 +82,19 @@ Each account has no direct privileges (`REVOKE ALL`) and gets everything from it
 | `UPDATE (role, status)` on users | Approve/reject/disable/enable/change role. No password or username changes, no INSERT (Super Admins are created only via the root CLI). |
 | `SELECT` on audit_log | FR-28. No UPDATE/DELETE: the audit trail can't be tampered with from the app. |
 | `SELECT, DELETE` on rate_limits | Daily cleanup of old rows. |
+
+## Encryption key handling (contact details)
+
+| Question | Answer |
+|---|---|
+| Where is the key? | `config/config.local.php` → `'crypto_key'` (32 random bytes, base64). Never in the database, never in git (`.gitignore`), file mode 600. |
+| Who creates it? | `sql/setup.sh`, with `sodium_crypto_secretbox_keygen()`, **only if the config has no key yet**. Re-running setup (even with `--reset`) keeps the existing key, because a new key would make existing data unreadable. |
+| What does it protect against? | Anyone who gets the **database without the config file**: a DB dump or backup, a stolen disk image of the DB server, or SQL injection that reads rows. They see only base64 ciphertext. |
+| What does it NOT protect against? | An attacker who can read `config.local.php` (code execution on the web server) gets the key too. Staff who can open a report see the details by design. |
+| Why a nonce per value? | Reusing a nonce with the same key breaks XSalsa20's secrecy. Random 24-byte nonces make collisions practically impossible, and identical emails don't produce identical ciphertexts, so reports can't be linked to the same reporter by comparing columns. |
+| **What if the key is lost?** | Contact details of every existing report become **permanently unreadable**; the page shows `[unreadable: wrong key or tampered data]`. Everything else (description, evidence, status, access codes) still works, since only the three contact columns are encrypted. A new key from `setup.sh` applies to new reports only. **Back up `config.local.php` (or just the key) offline**, separately from DB backups. |
+| What if the key leaks? | Generate a new key and re-encrypt: decrypt every contact column with the old key, encrypt with the new one, in one maintenance script. *Not implemented in this project (documented limitation).* |
+| Limitation | secretbox has no "associated data", so a DB admin could swap two ciphertexts between rows/columns undetected. The app accounts can't do that: no web DB account has UPDATE on contact columns. |
 
 ### Known limitations (honest notes for the demo)
 * All four DB passwords are in one config file. An attacker with code execution on the server gets all of them. DB roles limit the damage of **SQL injection and logic bugs**, not of a full server compromise.

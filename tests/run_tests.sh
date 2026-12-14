@@ -73,7 +73,9 @@ R=$(report_form nocsrf "forged-token-123")
 expect "Report with WRONG CSRF token -> 400 rejected" "[[ '$R' == 400* ]]"
 
 T=$(token pub report.php)
-R=$(report_form pub "$T" -F "evidence[]=@$TMP/evidence.log")
+CEMAIL="reporter.$SUF@example.com"; CNAME="Lina Haddad"; CPHONE="+962 79 555 0101"
+R=$(report_form pub "$T" -F "evidence[]=@$TMP/evidence.log" --form-string "contact_email=$CEMAIL" \
+      --form-string "contact_name=$CNAME" --form-string "contact_phone=$CPHONE")
 TRACK=$(body | grep -oP 'Tracking ID: <strong class="mono">\K[^<]+')
 CODE=$(body | grep -oP 'access code: <strong class="mono">\K[^<]+')
 expect "Valid report -> 200 + tracking ID ($TRACK)" "[[ '$R' == 200* && '$TRACK' =~ ^INC-[0-9]{4}-[0-9]{6}$ ]]"
@@ -162,6 +164,15 @@ V=$(get u1 "report_view.php?id=$RID")
 SUBMITTED=$(grep -oP '<th>Submitted</th><td>\K[^<]+' <<<"$V")
 DRIFT=$(( $(date +%s) - $(TZ=Asia/Amman date -d "$SUBMITTED" +%s) ))
 expect "Time zone: DB timestamp is Asia/Amman time ($SUBMITTED, drift ${DRIFT}s)" "(( DRIFT >= -5 && DRIFT < 600 ))"
+expect "Contact details decrypted on the report page" "grep -q '$CEMAIL' <<<\"\$V\" && grep -q '$CNAME' <<<\"\$V\" && grep -qF '$CPHONE' <<<\"\$V\""
+RAW=$(dbrun analyst "SELECT contact_email FROM reports WHERE tracking_id='$TRACK'")
+expect "Contact email in the DB is ciphertext, not plain text" "[[ -n '$RAW' && '$RAW' != *'@'* && '$RAW' != *'$SUF'* ]]"
+expect "Ciphertext = base64(24B nonce + data + 16B MAC)" "[[ \$(base64 -d <<<'$RAW' | wc -c) -eq \$(( 24 + \${#CEMAIL} + 16 )) ]]"
+RAWN=$(dbrun analyst "SELECT contact_name FROM reports WHERE tracking_id='$TRACK'")
+expect "Contact name in the DB is ciphertext" "[[ -n '$RAWN' && '$RAWN' != *'Lina'* ]]"
+TAMPER=$(php -r 'define("APP_ROOT", $argv[1]); require APP_ROOT."/src/db.php"; require APP_ROOT."/src/crypto.php";
+  $c = $argv[2]; $c[30] = $c[30] === "A" ? "B" : "A"; echo decrypt_field($c);' "$APP_DIR" "$RAW" 2>/dev/null)
+expect "Tampered ciphertext detected by the MAC (not decrypted)" "[[ '$TAMPER' == '[unreadable'* ]]"
 expect "Analyst changes status/severity/assignee" "grep -q 'b-underreview' <<<\"\$V\" && grep -q 'b-high' <<<\"\$V\""
 expect "Note stored and HTML-escaped (XSS neutralised)" "grep -q 'INTERNAL-NOTE-$SUF &lt;script&gt;' <<<\"\$V\""
 T=$(token pub status.php)

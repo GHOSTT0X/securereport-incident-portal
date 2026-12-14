@@ -35,7 +35,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {   // CSRF already verified in boots
                     $trackingId, hash_password(normalize_access_code($accessCode)),
                     $data['incident_type'], $data['title'], $data['description'], $data['incident_at_db'],
                     $data['affected_system'], $data['severity'],
-                    nullable($data['contact_name']), nullable($data['contact_email']), nullable($data['contact_phone']),
+                    // Contact details encrypted at rest (src/crypto.php); empty -> NULL (anonymous)
+                    encrypt_field($data['contact_name']), encrypt_field($data['contact_email']), encrypt_field($data['contact_phone']),
                 ]);
                 // status, created_at, updated_at: DB defaults ('New', NOW()) - FR-08
                 $reportId = (int)$db->lastInsertId();
