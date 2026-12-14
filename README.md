@@ -74,6 +74,13 @@ All requests come from 127.0.0.1, so each test section first clears the `rate_li
 the `sr_admin` account, then each rate limit is tested on its own. The suite can be re-run any time.
 Don't run it against a server with real users: it clears their rate-limit counters too.
 
+## Optional: HTTPS (Apache + mod_ssl)
+```bash
+sudo bash scripts/setup_https.sh      # https://localhost, self-signed certificate
+```
+Over HTTPS the session cookie gets the `Secure` flag and the app sends HSTS. See [docs/HTTPS.md](docs/HTTPS.md).
+`./start.sh` (plain HTTP) stays the quick option.
+
 ## Privilege demo (course requirement)
 ```bash
 sudo bash sql/privilege_demo.sh
@@ -93,7 +100,7 @@ src/       app logic (outside web root): security, auth, db, audit, validation, 
 config/    config.sample.php (committed), config.local.php (generated, git-ignored)
 storage/   uploads/ (evidence, outside web root), logs/
 sql/       schema.sql, roles.sql, setup.sh, demo_excessive_privileges.sql, privilege_demo.sh
-scripts/   create_superadmin.php
-docs/      SECURITY.md, privilege-demo.md
+scripts/   create_superadmin.php, setup_https.sh
+docs/      SECURITY.md, HTTPS.md, privilege-demo.md
 tests/     run_tests.sh
 ```

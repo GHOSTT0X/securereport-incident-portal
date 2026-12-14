@@ -59,6 +59,12 @@ function password_policy_error(string $password): ?string
     return null;
 }
 
+/** True when the request came over HTTPS (Apache + mod_ssl sets HTTPS=on). */
+function is_https(): bool
+{
+    return !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+}
+
 /** Security headers sent on every response. */
 function send_security_headers(): void
 {
@@ -70,12 +76,16 @@ function send_security_headers(): void
     header('Referrer-Policy: no-referrer');          // don't leak URLs (tracking IDs) to other sites
     header('Cache-Control: no-store');               // don't cache pages with personal data
     header_remove('X-Powered-By');                   // don't advertise the PHP version
+    if (is_https()) {
+        // HSTS: browser uses HTTPS only for this host from now on (blocks SSL
+        // stripping). 1 day for the self-signed demo; production: 1 year.
+        header('Strict-Transport-Security: max-age=86400');
+    }
 }
 
 /** Start the session with hardened cookie settings. */
 function start_secure_session(): void
 {
-    $https = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
     ini_set('session.use_strict_mode', '1');   // reject session IDs we didn't create (fixation)
     ini_set('session.use_only_cookies', '1');  // never accept the ID from the URL
     ini_set('session.gc_maxlifetime', (string)(IDLE_TIMEOUT_SECONDS * 2));
@@ -83,7 +93,7 @@ function start_secure_session(): void
     session_set_cookie_params([
         'lifetime' => 0,          // browser-session cookie
         'path'     => '/',
-        'secure'   => $https,     // Secure flag when served over HTTPS
+        'secure'   => is_https(), // Secure flag when served over HTTPS (never sent over plain HTTP)
         'httponly' => true,       // JavaScript can't read the cookie (limits XSS damage)
         'samesite' => 'Strict',   // not sent on cross-site requests (CSRF defence in depth)
     ]);

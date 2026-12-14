@@ -62,6 +62,7 @@ expect "X-Frame-Options: DENY"              "grep -qi 'x-frame-options: DENY' <<
 expect "X-Content-Type-Options: nosniff"    "grep -qi 'x-content-type-options: nosniff' <<<\"\$H\""
 expect "Referrer-Policy set"                "grep -qi 'referrer-policy:' <<<\"\$H\""
 expect "Session cookie HttpOnly + SameSite=Strict" "grep -i 'set-cookie: SRSESSID' <<<\"\$H\" | grep -qi 'httponly' && grep -i 'set-cookie: SRSESSID' <<<\"\$H\" | grep -qi 'samesite=strict'"
+expect "Plain HTTP: no Secure flag, no HSTS (they need HTTPS)" "! grep -i 'set-cookie: SRSESSID' <<<\"\$H\" | grep -qi '; secure' && ! grep -qi 'strict-transport-security' <<<\"\$H\""
 expect "No X-Powered-By header (PHP version hidden)" "! grep -qi 'x-powered-by' <<<\"\$H\""
 expect "No PHP error text in pages" "! grep -qi 'Fatal error\\|Warning:' <<<\"\$(get pub index.php)\""
 
@@ -337,6 +338,27 @@ expect "Lookup blocked with HTTP 429 (after attempt $CODE429)" "[[ -n '$CODE429'
 T=$(token rl status.php)
 R=$(post rl status.php --data-urlencode "csrf_token=$T" -H 'X-Forwarded-For: 10.9.8.7' --data-urlencode "tracking_id=INC-2026-999999" --data-urlencode "access_code=AAAA-BBBB-CCCC")
 expect "Spoofed X-Forwarded-For does NOT bypass the limit" "[[ '$R' == 429* ]]"
+
+if [[ -n "${HTTPS_BASE:-}" ]]; then
+section "HTTPS (Apache + mod_ssl) at $HTTPS_BASE"
+HS=$(curl -skI "$HTTPS_BASE/index.php")
+expect "HTTPS: session cookie has Secure flag" "grep -i 'set-cookie: SRSESSID' <<<\"\$HS\" | grep -qi '; secure'"
+expect "HTTPS: cookie still HttpOnly + SameSite=Strict" "grep -i 'set-cookie: SRSESSID' <<<\"\$HS\" | grep -qi 'httponly' && grep -i 'set-cookie: SRSESSID' <<<\"\$HS\" | grep -qi 'samesite=strict'"
+expect "HTTPS: HSTS header sent" "grep -qi 'strict-transport-security: max-age=' <<<\"\$HS\""
+expect "HTTPS: CSP + X-Frame-Options still present" "grep -qi 'content-security-policy' <<<\"\$HS\" && grep -qi 'x-frame-options: DENY' <<<\"\$HS\""
+expect "HTTPS: no X-Powered-By" "! grep -qi 'x-powered-by' <<<\"\$HS\""
+expect "HTTPS: TLS 1.1 refused" "! curl -sk --tls-max 1.1 -o /dev/null '$HTTPS_BASE/'"
+expect "HTTPS: TLS 1.3 works" "curl -sk --tlsv1.3 -o /dev/null '$HTTPS_BASE/'"
+for f in ../config/config.local.php ../src/security.php ../storage/logs/php_errors.log; do
+  expect "HTTPS: $f not served" "! curl -sk --path-as-is '$HTTPS_BASE/$f' | grep -qE 'crypto_key|accounts|DUMMY_HASH|Uncaught'"
+done
+J="$TMP/https.jar"
+T=$(curl -sk -b "$J" -c "$J" "$HTTPS_BASE/login.php" | grep -oP 'name="csrf_token" value="\K[^"]+' | head -1)
+R=$(curl -sk -o /dev/null -b "$J" -c "$J" -w '%{http_code} %{redirect_url}' "$HTTPS_BASE/login.php" \
+     --data-urlencode "csrf_token=$T" --data-urlencode "username=$ADMIN_USER" --data-urlencode "password=$ADMIN_PASS")
+expect "HTTPS: Super Admin login works" "[[ '$R' == 302*dashboard.php ]]"
+expect "HTTPS: dashboard reachable with the Secure cookie" "[[ \$(curl -sk -o /dev/null -b '$J' -w '%{http_code}' '$HTTPS_BASE/dashboard.php') == 200 ]]"
+fi
 
 echo; echo "======================================"
 echo "  RESULT: $PASS passed, $FAIL failed"

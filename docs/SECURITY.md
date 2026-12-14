@@ -11,7 +11,7 @@
 | 5 | Input whitelists (type, severity, status, role, dates, IDs) | `src/validation.php`; `dashboard.php`, `report_view.php`, `admin_users.php` |
 | 6 | XSS: `e()` = `htmlspecialchars(ENT_QUOTES)` on every output; JS uses `textContent` | `src/security.php` `e()`; all pages; `public/assets/app.js` |
 | 7 | CSRF: random 256-bit token per session, `hash_equals`, checked **centrally for every POST** (public forms too); logout is POST-only | `src/security.php` `csrf_token()/csrf_field()/csrf_valid()`; `src/bootstrap.php` |
-| 8 | Session cookie: HttpOnly, SameSite=Strict, Secure on HTTPS, strict mode, cookies only | `src/security.php` `start_secure_session()` |
+| 8 | Session cookie: HttpOnly, SameSite=Strict, **Secure when served over HTTPS** (`is_https()`), strict mode, cookies only | `src/security.php` `start_secure_session()`, `is_https()` |
 | 9 | Session fixation: `session_regenerate_id(true)` on login, role change and password change | `src/auth.php` `attempt_login()`, `require_login()`; `change_password.php` |
 | 10 | 15-minute idle timeout | `src/auth.php` `require_login()` (`IDLE_TIMEOUT_SECONDS`) |
 | 11 | Full logout: clear `$_SESSION`, expire cookie, `session_destroy()` | `src/auth.php` `destroy_session()`; `public/logout.php` |
@@ -24,7 +24,7 @@
 | 18 | Rate limit per IP (HTTP 429), all limits in one table `RATE_LIMITS`: reports 5 / 10 min, status lookups 10 / 10 min, **logins 10 / 10 min** (every login POST counts, checked before any hashing; stops password spraying across many accounts and makes deliberately locking out the Super Admin much harder), **registrations 3 / hour** (only attempts that pass validation and reach the Argon2 hash count; stops pending-account spam and hashing DoS). Blocked logins are audited as `login_rate_limited` | `src/security.php` `RATE_LIMITS`, `rate_limit_exceeded()`, `rate_limit_record()`, `rate_limit_allow()`; `report.php`, `status.php`, `login.php`, `register.php` |
 | 19 | Client IP = `REMOTE_ADDR` only (X-Forwarded-For ignored, can't be spoofed to bypass limits) | `src/security.php` `client_ip()` |
 | 20 | Rate-limit cleanup (rows > 1 day) on Super Admin dashboard load, via `sr_admin` | `public/dashboard.php` |
-| 21 | Security headers: CSP `default-src 'self'` (no inline JS), X-Frame-Options DENY, nosniff, Referrer-Policy no-referrer, Cache-Control no-store | `src/security.php` `send_security_headers()` |
+| 21 | Security headers: CSP `default-src 'self'` (no inline JS), X-Frame-Options DENY, nosniff, Referrer-Policy no-referrer, Cache-Control no-store, X-Powered-By removed, **HSTS** (`Strict-Transport-Security`) when on HTTPS | `src/security.php` `send_security_headers()` |
 | 22 | No errors shown; logged to `storage/logs/php_errors.log`; generic exception page | `src/bootstrap.php`; `start.sh` |
 | 23 | Secrets: DB credentials **and the encryption key** in git-ignored `config/config.local.php` (mode 600, owned by app user); sample committed | `sql/setup.sh`; `.gitignore`; `config/config.sample.php` |
 | 24 | Audit log: login, failed login, lockout, logout, status/severity change, assignment, deletion, approval/reject/disable/enable, role change, session revoked, downloads | `src/audit.php` `audit()`; callers in `auth.php`, `report_view.php`, `report_delete.php`, `admin_users.php` |
@@ -34,6 +34,7 @@
 | 28 | No open redirect: `redirect()` only receives fixed paths | `src/security.php` `redirect()` |
 | 29 | One clock: PHP runs in `Asia/Amman`, and every PDO connection runs `SET time_zone = ?` with PHP's current offset (e.g. `+03:00`), so audit/lockout/rate-limit times from MariaDB and PHP agree. An offset is used because this MariaDB has no time-zone tables (`'Asia/Amman'` → ERROR 1298) | `src/security.php` `APP_TIMEZONE`; `src/bootstrap.php`; `src/db.php` `db()`; `scripts/create_superadmin.php` |
 | 30 | **Encryption at rest** for contact name/email/phone: libsodium `sodium_crypto_secretbox` (XSalsa20-Poly1305, authenticated), fresh random 24-byte nonce per value, stored as `base64(nonce ‖ ciphertext ‖ MAC)`. Decrypted **only** in `report_view.php`. A modified ciphertext fails the MAC and shows `[unreadable…]` instead of wrong data. Key handling: see below | `src/crypto.php` `encrypt_field()`, `decrypt_field()`; `public/report.php`; `public/report_view.php`; `sql/schema.sql` (wider columns) |
+| 31 | **HTTPS option**: Apache + mod_ssl, self-signed RSA-3072 certificate, TLS 1.2/1.3 only, `DocumentRoot` = `public/` only, no directory listings, code deployed read-only for `www-data`, `config.local.php` 640 `root:www-data`. `php -S` stays the quick HTTP option | `scripts/setup_https.sh`; `docs/HTTPS.md` |
 
 ## Database least privilege (`sql/roles.sql`)
 
@@ -100,4 +101,4 @@ Each account has no direct privileges (`REVOKE ALL`) and gets everything from it
 * All four DB passwords are in one config file. An attacker with code execution on the server gets all of them. DB roles limit the damage of **SQL injection and logic bugs**, not of a full server compromise.
 * Rate limiting is per IP; many IPs (botnet) can still spread attempts. Lockout is per account, which lets an attacker lock a known username for 15 min (accepted trade-off, logged); the login limit means one IP can lock at most 2 accounts per 10 min.
 * Users behind one shared IP (campus NAT) share the login/report/lookup quotas.
-* The demo runs over HTTP on 127.0.0.1. In production use HTTPS (the cookie `Secure` flag turns on automatically) and add HSTS.
+* `php -S` serves plain HTTP on 127.0.0.1 (no Secure cookie, no HSTS). `scripts/setup_https.sh` adds HTTPS, but with a **self-signed** certificate (browser warning, HSTS only 1 day). Production needs a trusted certificate, a 1-year HSTS and a port 80 → 443 redirect.
