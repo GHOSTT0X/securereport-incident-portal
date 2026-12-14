@@ -71,6 +71,32 @@ Keep *Enable networking* (TCP port 3306) and *Install as service* on.
 Leave *Enable access from remote machines for 'root'* **unchecked**.
 Then close and reopen VS Code / the terminal so the new PATH is picked up.
 
+**If the MariaDB service doesn't exist after `winget install MariaDB.Server`**
+
+Sometimes the installer copies the files but never creates the database and the Windows service.
+In that case `Get-Service MariaDB` says *Cannot find any service*, and `setup.ps1` can't log in as root.
+This fix worked. Run it in a terminal **opened as Administrator**:
+```powershell
+# MariaDB install folder, e.g. C:\Program Files\MariaDB 11.8 (newest one if there are several)
+$mdb = (Get-ChildItem 'C:\Program Files' -Directory -Filter 'MariaDB*' |
+        Sort-Object Name -Descending | Select-Object -First 1).FullName
+
+# 1. Check the data folder is EMPTY. If it lists files, stop: that's an existing database.
+Get-ChildItem "$mdb\data"
+#    Delete the empty data folder (mariadb-install-db refuses to use an existing one)
+Remove-Item -Recurse -Force "$mdb\data"
+
+# 2. Create the system tables, the root password and the Windows service "MariaDB" on port 3306
+& "$mdb\bin\mariadb-install-db.exe" --datadir="$mdb\data" --service=MariaDB --port=3306 --password=YOUR_ROOT_PASSWORD
+
+# 3. Start it (it's set to start automatically from now on)
+Start-Service MariaDB
+Get-Service MariaDB          # Status should be "Running"
+```
+`--password=` puts the root password on the command line, so it's saved in PowerShell's history file.
+Afterwards, delete that line from the file shown by `(Get-PSReadLineOption).HistorySavePath`.
+Then continue with step 2.
+
 **2. Get the project and open it in VS Code**
 ```powershell
 git clone https://github.com/GHOSTT0X/securereport-incident-portal.git   # private repo: sign in when asked
