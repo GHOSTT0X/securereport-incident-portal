@@ -4,6 +4,17 @@ config/config.local.php
 .env.*
 *.pem
 *.key
+*.crt
+*.p12
+*.pfx
+# Local PHP config (Windows setup creates php.ini next to php.exe, but never here)
+php.ini
+# curl cookie jars / scratch files from manual testing
+c.txt
+cookie*.txt
+cookies*.txt
+*.cookies
+*.jar
 
 # Uploaded evidence and logs (keep the empty folders via .gitkeep)
 storage/uploads/*
@@ -27,6 +38,7 @@ backup*.sql
 
 # Editor / OS clutter
 .vscode/
+.vs/
 .idea/
 *.swp
 *~
