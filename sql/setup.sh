@@ -28,7 +28,8 @@ gen() { php -r 'echo bin2hex(random_bytes(24));'; }
 PW_PUBLIC=$(gen); PW_AUTH=$(gen); PW_ANALYST=$(gen); PW_ADMIN=$(gen)
 
 echo "[*] Creating roles and accounts (sr_public, sr_auth, sr_analyst, sr_admin)"
-sed -e "s/__PW_PUBLIC__/$PW_PUBLIC/" \
+sed -e "s/__DB_HOST__/localhost/g" \
+    -e "s/__PW_PUBLIC__/$PW_PUBLIC/" \
     -e "s/__PW_AUTH__/$PW_AUTH/" \
     -e "s/__PW_ANALYST__/$PW_ANALYST/" \
     -e "s/__PW_ADMIN__/$PW_ADMIN/" \

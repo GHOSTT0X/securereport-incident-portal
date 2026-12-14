@@ -1,6 +1,10 @@
 -- SecureReport: database-level least privilege with MariaDB ROLES.
--- Run by sql/setup.sh as root. The __PW_*__ placeholders are replaced by
--- setup.sh with freshly generated random passwords (never stored in this file).
+-- Run as root by sql/setup.sh (Linux) or scripts/setup.ps1 (Windows).
+-- Placeholders filled in by those scripts:
+--   __PW_*__     freshly generated random passwords (never stored in this file)
+--   __DB_HOST__  the host the app connects from: 'localhost' on Linux (unix
+--                socket), '127.0.0.1' on Windows (TCP; 'localhost' would only
+--                match a TCP client if reverse DNS resolves 127.0.0.1).
 --
 -- Principle: every DB account gets ONLY the tables/columns its pages need.
 -- Even if the PHP code has a bug (or SQL injection), the database refuses
@@ -9,8 +13,8 @@
 USE securereport;
 
 -- ---------- Clean slate (makes the script re-runnable) ----------
-DROP USER IF EXISTS 'sr_public'@'localhost', 'sr_auth'@'localhost',
-                    'sr_analyst'@'localhost', 'sr_admin'@'localhost';
+DROP USER IF EXISTS 'sr_public'@'__DB_HOST__', 'sr_auth'@'__DB_HOST__',
+                    'sr_analyst'@'__DB_HOST__', 'sr_admin'@'__DB_HOST__';
 DROP ROLE IF EXISTS role_admin, role_analyst, role_auth, role_public;
 
 CREATE ROLE role_public;
@@ -84,25 +88,25 @@ GRANT SELECT ON securereport.audit_log TO role_admin;
 GRANT SELECT, DELETE ON securereport.rate_limits TO role_admin;
 
 -- ---------- One MariaDB account per role ----------
-CREATE USER 'sr_public'@'localhost'  IDENTIFIED BY '__PW_PUBLIC__';
-CREATE USER 'sr_auth'@'localhost'    IDENTIFIED BY '__PW_AUTH__';
-CREATE USER 'sr_analyst'@'localhost' IDENTIFIED BY '__PW_ANALYST__';
-CREATE USER 'sr_admin'@'localhost'   IDENTIFIED BY '__PW_ADMIN__';
+CREATE USER 'sr_public'@'__DB_HOST__'  IDENTIFIED BY '__PW_PUBLIC__';
+CREATE USER 'sr_auth'@'__DB_HOST__'    IDENTIFIED BY '__PW_AUTH__';
+CREATE USER 'sr_analyst'@'__DB_HOST__' IDENTIFIED BY '__PW_ANALYST__';
+CREATE USER 'sr_admin'@'__DB_HOST__'   IDENTIFIED BY '__PW_ADMIN__';
 
 -- Belt and braces: make sure no account holds direct privileges;
 -- everything must come from its role.
-REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'sr_public'@'localhost';
-REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'sr_auth'@'localhost';
-REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'sr_analyst'@'localhost';
-REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'sr_admin'@'localhost';
+REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'sr_public'@'__DB_HOST__';
+REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'sr_auth'@'__DB_HOST__';
+REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'sr_analyst'@'__DB_HOST__';
+REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'sr_admin'@'__DB_HOST__';
 
-GRANT role_public  TO 'sr_public'@'localhost';
-GRANT role_auth    TO 'sr_auth'@'localhost';
-GRANT role_analyst TO 'sr_analyst'@'localhost';
-GRANT role_admin   TO 'sr_admin'@'localhost';
+GRANT role_public  TO 'sr_public'@'__DB_HOST__';
+GRANT role_auth    TO 'sr_auth'@'__DB_HOST__';
+GRANT role_analyst TO 'sr_analyst'@'__DB_HOST__';
+GRANT role_admin   TO 'sr_admin'@'__DB_HOST__';
 
 -- Activate the role automatically at login (no SET ROLE needed in PHP).
-SET DEFAULT ROLE role_public  FOR 'sr_public'@'localhost';
-SET DEFAULT ROLE role_auth    FOR 'sr_auth'@'localhost';
-SET DEFAULT ROLE role_analyst FOR 'sr_analyst'@'localhost';
-SET DEFAULT ROLE role_admin   FOR 'sr_admin'@'localhost';
+SET DEFAULT ROLE role_public  FOR 'sr_public'@'__DB_HOST__';
+SET DEFAULT ROLE role_auth    FOR 'sr_auth'@'__DB_HOST__';
+SET DEFAULT ROLE role_analyst FOR 'sr_analyst'@'__DB_HOST__';
+SET DEFAULT ROLE role_admin   FOR 'sr_admin'@'__DB_HOST__';
