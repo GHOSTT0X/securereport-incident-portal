@@ -160,6 +160,9 @@ post u1 "report_view.php?id=$RID" --data-urlencode "csrf_token=$T" --data-urlenc
 post u1 "report_view.php?id=$RID" --data-urlencode "csrf_token=$T" --data-urlencode "action=note" \
   --data-urlencode "note=INTERNAL-NOTE-$SUF <script>alert(1)</script>" >/dev/null
 V=$(get u1 "report_view.php?id=$RID")
+SUBMITTED=$(grep -oP '<th>Submitted</th><td>\K[^<]+' <<<"$V")
+DRIFT=$(( $(date +%s) - $(TZ=Asia/Amman date -d "$SUBMITTED" +%s) ))
+expect "Time zone: DB timestamp is Asia/Amman time ($SUBMITTED, drift ${DRIFT}s)" "(( DRIFT >= -5 && DRIFT < 600 ))"
 expect "Analyst changes status/severity/assignee" "grep -q 'b-underreview' <<<\"\$V\" && grep -q 'b-high' <<<\"\$V\""
 expect "Note stored and HTML-escaped (XSS neutralised)" "grep -q 'INTERNAL-NOTE-$SUF &lt;script&gt;' <<<\"\$V\""
 T=$(token pub status.php)

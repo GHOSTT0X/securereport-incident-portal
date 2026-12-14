@@ -15,6 +15,7 @@ if (PHP_SAPI !== 'cli') {
 }
 define('APP_ROOT', dirname(__DIR__));
 require APP_ROOT . '/src/security.php';
+date_default_timezone_set(APP_TIMEZONE);
 
 if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
     fwrite(STDERR, "Run with sudo: sudo php scripts/create_superadmin.php\n");
@@ -64,6 +65,7 @@ try {
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_EMULATE_PREPARES => false,
     ]);
+    $db->prepare('SET time_zone = ?')->execute([date('P')]);   // same clock as the web app
     $db->prepare("INSERT INTO users (username, password_hash, role, status) VALUES (?, ?, 'superadmin', 'active')")
        ->execute([$username, hash_password($password)]);
     $id = (int)$db->lastInsertId();

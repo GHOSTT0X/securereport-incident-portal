@@ -32,6 +32,7 @@
 | 26 | Super Admin safety: cannot disable/demote self or the last active Super Admin | `public/admin_users.php` |
 | 27 | New accounts are `analyst` + `pending`; only CLI (root) creates Super Admins | `public/register.php`; `scripts/create_superadmin.php` |
 | 28 | No open redirect: `redirect()` only receives fixed paths | `src/security.php` `redirect()` |
+| 29 | One clock: PHP runs in `Asia/Amman`, and every PDO connection runs `SET time_zone = ?` with PHP's current offset (e.g. `+03:00`), so audit/lockout/rate-limit times from MariaDB and PHP agree. An offset is used because this MariaDB has no time-zone tables (`'Asia/Amman'` → ERROR 1298) | `src/security.php` `APP_TIMEZONE`; `src/bootstrap.php`; `src/db.php` `db()`; `scripts/create_superadmin.php` |
 
 ## Database least privilege (`sql/roles.sql`)
 

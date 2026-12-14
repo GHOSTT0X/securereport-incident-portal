@@ -3,6 +3,11 @@
 // password policy, rate limiting. Pure functions: safe to include from CLI.
 declare(strict_types=1);
 
+// One time zone for the whole app. PHP uses it directly; every DB connection
+// is told the same UTC offset (src/db.php), so NOW()/CURRENT_TIMESTAMP in
+// MariaDB and date() in PHP always agree.
+const APP_TIMEZONE = 'Asia/Amman';
+
 const IDLE_TIMEOUT_SECONDS = 900;      // 15-minute idle session timeout
 const MIN_PASSWORD_LENGTH  = 10;
 const MAX_PASSWORD_LENGTH  = 128;      // avoid hashing huge inputs (DoS)

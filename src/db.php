@@ -31,6 +31,10 @@ function db(string $account): PDO
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES   => false,  // REAL server-side prepared statements
         ]);
+        // Same clock as PHP: pass PHP's current UTC offset for APP_TIMEZONE
+        // (e.g. +03:00). An offset works even though this MariaDB has no
+        // time-zone tables loaded (a named zone like 'Asia/Amman' would fail).
+        $pool[$account]->prepare('SET time_zone = ?')->execute([date('P')]);
     }
     return $pool[$account];
 }
